@@ -1,0 +1,28 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: ['master']
+    paths:
+      - 'app/**'
+      - 'assets/**'
+      - 'components/**'
+      - 'constants/**'
+      - 'context/**'
+      - 'hooks/**'
+      - 'modules/**'
+      - 'tasks/**'
+      - 'utils/**'
+      - 'app.json'
+      - 'tsconfig.json'
+      - 'eas.json'
+      - 'package.json'
+      - 'package-lock.json'
+
+jobs:
+  build_android:
+    name: Build Android APK
+    type: build
+    params:
+      platform: android
+      profile: preview
