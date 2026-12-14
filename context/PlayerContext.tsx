@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Audio, AVPlaybackStatus } from "expo-av";
+import { Audio, AVPlaybackStatus, AVPlaybackStatusSuccess } from "expo-av";
 import {
   createContext,
   ReactNode,
@@ -32,6 +32,12 @@ interface PlayerContextValue {
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
+
+// expo-av reports isPlaying=false while rebuffering; count that as playing so the
+// UI doesn't flicker and the native wake/Wi-Fi locks aren't released mid-rebuffer
+function isActivelyPlaying(status: AVPlaybackStatusSuccess) {
+  return status.isPlaying || (status.shouldPlay && status.isBuffering);
+}
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const { updateEpisode } = usePodcasts();
@@ -173,6 +179,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             duration: episode.duration || 0,
             position: savedPos,
             isPlaying: false,
+            streaming: !episode.downloadedPath,
           });
         }).catch(console.error);
       })
@@ -186,8 +193,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const onPlaybackStatusUpdate = useCallback((status: AVPlaybackStatus) => {
-    if (!status.isLoaded) return;
-    setIsPlaying(status.isPlaying);
+    if (!status.isLoaded) {
+      setIsPlaying(false);
+      return;
+    }
+    setIsPlaying(isActivelyPlaying(status));
     setPosition(status.positionMillis / 1000);
     setDuration((status.durationMillis ?? 0) / 1000);
     const ep = episodeRef.current;
@@ -237,6 +247,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         duration: episode.duration || 0,
         position: savedPos,
         isPlaying: true,
+        streaming: !episode.downloadedPath,
       });
 
       // Persist outgoing position saved above (episodeRef still points to prevEp)
@@ -253,7 +264,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     try {
       const status = await soundRef.current.getStatusAsync();
       if (!status.isLoaded) return;
-      if (status.isPlaying) {
+      if (isActivelyPlaying(status)) {
         await soundRef.current.pauseAsync();
       } else {
         await soundRef.current.playAsync();

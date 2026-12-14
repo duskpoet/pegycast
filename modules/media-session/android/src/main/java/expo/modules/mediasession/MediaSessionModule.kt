@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -25,7 +27,10 @@ class MediaSessionModule : Module() {
   private var notificationManager: NotificationManager? = null
   private var cachedArtwork: Bitmap? = null
   private var cachedArtworkUrl: String? = null
-  private var serviceRunning = false
+  @Volatile private var serviceRunning = false
+  private var wakeLock: PowerManager.WakeLock? = null
+  private var wifiLock: WifiManager.WifiLock? = null
+  @Volatile private var streaming = true
 
   companion object {
     const val CHANNEL_ID = "podcast_playback"
@@ -44,6 +49,7 @@ class MediaSessionModule : Module() {
     }
 
     OnDestroy {
+      releaseLocks()
       appContext.reactContext?.let { stopPlaybackService(it) }
       mediaSession?.release()
       mediaSession = null
@@ -57,6 +63,7 @@ class MediaSessionModule : Module() {
       val duration = ((info["duration"] as? Number)?.toDouble() ?: 0.0)
       val position = ((info["position"] as? Number)?.toDouble() ?: 0.0)
       val isPlaying = info["isPlaying"] as? Boolean ?: false
+      streaming = info["streaming"] as? Boolean ?: true
 
       val metadata = MediaMetadataCompat.Builder()
         .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
@@ -66,6 +73,7 @@ class MediaSessionModule : Module() {
       mediaSession?.setMetadata(metadata)
 
       updatePlaybackStateInternal(isPlaying, position)
+      updateLocks(context, isPlaying)
 
       CoroutineScope(Dispatchers.IO).launch {
         val artwork = loadArtwork(artworkUrl)
@@ -85,6 +93,7 @@ class MediaSessionModule : Module() {
     Function("updatePlaybackState") { isPlaying: Boolean, position: Double ->
       updatePlaybackStateInternal(isPlaying, position)
       val context = appContext.reactContext ?: return@Function
+      updateLocks(context, isPlaying)
       val metadata = mediaSession?.controller?.metadata
       val title = metadata?.getString(MediaMetadataCompat.METADATA_KEY_TITLE) ?: ""
       val artist = metadata?.getString(MediaMetadataCompat.METADATA_KEY_ARTIST) ?: ""
@@ -95,6 +104,7 @@ class MediaSessionModule : Module() {
 
     Function("clearNowPlaying") {
       mediaSession?.setMetadata(null)
+      releaseLocks()
       appContext.reactContext?.let { context ->
         stopPlaybackService(context)
       }
@@ -157,6 +167,46 @@ class MediaSessionModule : Module() {
       .setState(state, (position * 1000).toLong(), if (isPlaying) 1.0f else 0.0f)
       .build()
     mediaSession?.setPlaybackState(playbackState)
+  }
+
+  // expo-av's ExoPlayer has no wake mode set, so without these the CPU and Wi-Fi
+  // go to sleep with the screen off and playback stalls until the app is foregrounded.
+  @Synchronized
+  private fun updateLocks(context: Context, isPlaying: Boolean) {
+    if (!isPlaying) {
+      releaseLocks()
+      return
+    }
+    try {
+      val wl = wakeLock ?: (context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pegycast:playback")
+        .apply { setReferenceCounted(false) }
+        .also { wakeLock = it }
+      if (!wl.isHeld) wl.acquire()
+
+      if (!streaming) {
+        wifiLock?.let { if (it.isHeld) it.release() }
+        return
+      }
+      val wifi = wifiLock ?: (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+        .let {
+          // On API 34+ this is silently downgraded to LOW_LATENCY (screen-on/foreground only),
+          // so it only helps on Android <= 13; harmless on newer versions (same as Media3)
+          @Suppress("DEPRECATION")
+          it.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "pegycast:playback")
+        }
+        .apply { setReferenceCounted(false) }
+        .also { wifiLock = it }
+      if (!wifi.isHeld) wifi.acquire()
+    } catch (e: Exception) {
+      // Missing WAKE_LOCK permission or service unavailable; playback still works in foreground
+    }
+  }
+
+  @Synchronized
+  private fun releaseLocks() {
+    wakeLock?.let { if (it.isHeld) it.release() }
+    wifiLock?.let { if (it.isHeld) it.release() }
   }
 
   private fun loadArtwork(url: String): Bitmap? {
@@ -239,6 +289,12 @@ class MediaSessionModule : Module() {
       }
     } catch (e: SecurityException) {
       // Missing notification permission on Android 13+
+    } catch (e: IllegalStateException) {
+      // Android 12+ refuses foreground service starts from background;
+      // serviceRunning stays false so the next update retries
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        e !is android.app.ForegroundServiceStartNotAllowedException
+      ) throw e
     }
   }
 

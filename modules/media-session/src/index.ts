@@ -1,14 +1,18 @@
 import { requireNativeModule, EventEmitter } from "expo-modules-core";
 
+export interface NowPlayingInfo {
+  title: string;
+  artist: string;
+  artwork: string;
+  duration: number;
+  position: number;
+  isPlaying: boolean;
+  /** Playing from network (not a downloaded file); Android holds a Wi-Fi lock while playing */
+  streaming: boolean;
+}
+
 interface MediaSessionNativeModule {
-  updateNowPlaying(info: {
-    title: string;
-    artist: string;
-    artwork: string;
-    duration: number;
-    position: number;
-    isPlaying: boolean;
-  }): void;
+  updateNowPlaying(info: NowPlayingInfo): void;
   updatePlaybackState(isPlaying: boolean, position: number): void;
   clearNowPlaying(): void;
   addListener(eventName: string): void;
@@ -27,14 +31,7 @@ const emitter = nativeModule
   ? new EventEmitter(nativeModule as any)
   : null;
 
-export function updateNowPlaying(info: {
-  title: string;
-  artist: string;
-  artwork: string;
-  duration: number;
-  position: number;
-  isPlaying: boolean;
-}) {
+export function updateNowPlaying(info: NowPlayingInfo) {
   nativeModule?.updateNowPlaying(info);
 }
 
