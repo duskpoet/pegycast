@@ -17,6 +17,11 @@ interface MediaSessionNativeModule {
   clearNowPlaying(): void;
   addListener(eventName: string): void;
   removeListeners(count: number): void;
+  // Android only: persistent debug log shared with native code
+  appendLog?(source: string, message: string): void;
+  getLog?(): string;
+  clearLog?(): void;
+  logDiagnostics?(): void;
 }
 
 let nativeModule: MediaSessionNativeModule | null = null;
@@ -48,4 +53,25 @@ export function addListener(
   listener: (event: { command: string; seekTime?: number }) => void
 ) {
   return emitter?.addListener("onMediaCommand", listener) ?? null;
+}
+
+/** True when the native side keeps the debug log (Android). */
+export function hasNativeLog() {
+  return typeof nativeModule?.appendLog === "function";
+}
+
+export function appendLog(source: string, message: string) {
+  nativeModule?.appendLog?.(source, message);
+}
+
+export function getLog(): string {
+  return nativeModule?.getLog?.() ?? "";
+}
+
+export function clearLog() {
+  nativeModule?.clearLog?.();
+}
+
+export function logDiagnostics() {
+  nativeModule?.logDiagnostics?.();
 }

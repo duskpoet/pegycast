@@ -10,7 +10,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { AppState } from "react-native";
 
+import { debugLog } from "@/utils/debugLog";
 import * as MediaSession from "../modules/media-session/src";
 import { Episode, usePodcasts } from "./PodcastContext";
 
@@ -52,6 +54,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const durationRef = useRef(0);
   const markedListenedRef = useRef<string | null>(null);
   const positionsRef = useRef<Record<string, { pos: number; ts: number }>>({});
+  const lastStatusKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      debugLog("player", `app state -> ${state} isPlaying=${isPlayingRef.current}`);
+    });
+    return () => sub.remove();
+  }, []);
 
   const persistState = useCallback(() => {
     const ep = episodeRef.current;
@@ -106,6 +116,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const subscription = MediaSession.addListener(
       "onMediaCommand",
       (event: { command: string; seekTime?: number }) => {
+        debugLog("player", `media command ${event.command}${event.seekTime != null ? ` ${event.seekTime}s` : ""}`);
         switch (event.command) {
           case "play":
             soundRef.current?.playAsync();
@@ -163,6 +174,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (!episode) return;
         // Use positions map as source of truth over stale STORAGE_KEY
         savedPos = positionsRef.current[episode.id]?.pos ?? savedPos;
+        debugLog("player", `restoring "${episode.title}" at ${Math.round(savedPos)}s (paused)`);
         setCurrentEpisode(episode);
         setPosition(savedPos);
         const uri = episode.downloadedPath || episode.audioUrl;
@@ -194,8 +206,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const onPlaybackStatusUpdate = useCallback((status: AVPlaybackStatus) => {
     if (!status.isLoaded) {
+      const key = `unloaded:${status.error ?? ""}`;
+      if (lastStatusKeyRef.current !== key) {
+        lastStatusKeyRef.current = key;
+        debugLog("player", `status not loaded${status.error ? ` error=${status.error}` : ""}`);
+      }
       setIsPlaying(false);
       return;
+    }
+    // Log only transitions; isPlaying=false with shouldPlay=true and not buffering
+    // means something outside our code paused the player (e.g. audio focus loss)
+    const key = `playing=${status.isPlaying} shouldPlay=${status.shouldPlay} buffering=${status.isBuffering}`;
+    if (lastStatusKeyRef.current !== key || status.didJustFinish) {
+      lastStatusKeyRef.current = key;
+      const playable = status.playableDurationMillis != null ? ` playable=${Math.round(status.playableDurationMillis / 1000)}s` : "";
+      debugLog(
+        "player",
+        `status ${key} pos=${Math.round(status.positionMillis / 1000)}s${playable}${status.didJustFinish ? " didJustFinish" : ""}`
+      );
     }
     setIsPlaying(isActivelyPlaying(status));
     setPosition(status.positionMillis / 1000);
@@ -226,6 +254,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
 
       const savedPos = positionsRef.current[episode.id]?.pos ?? 0;
+      debugLog(
+        "player",
+        `playEpisode "${episode.title}" from ${Math.round(savedPos)}s ${episode.downloadedPath ? "(downloaded)" : "(streaming)"}`
+      );
       setCurrentEpisode(episode);
       setPosition(savedPos);
       setDuration(0);
@@ -264,7 +296,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     try {
       const status = await soundRef.current.getStatusAsync();
       if (!status.isLoaded) return;
-      if (isActivelyPlaying(status)) {
+      const pausing = isActivelyPlaying(status);
+      debugLog("player", `togglePlayPause (UI) -> ${pausing ? "pause" : "play"}`);
+      if (pausing) {
         await soundRef.current.pauseAsync();
       } else {
         await soundRef.current.playAsync();
@@ -314,6 +348,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const stopPlayback = useCallback(async () => {
+    debugLog("player", "stopPlayback");
     // Save position to positions map (STORAGE_KEY is removed below since playback is stopping)
     const ep = episodeRef.current;
     if (ep) {

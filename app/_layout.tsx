@@ -18,7 +18,9 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { PlayerProvider } from "@/context/PlayerContext";
 import { PodcastProvider } from "@/context/PodcastContext";
 import { registerFeedRefreshTask } from "@/tasks/refreshFeeds";
+import { installDebugLog } from "@/utils/debugLog";
 
+installDebugLog();
 SplashScreen.preventAutoHideAsync();
 
 const queryClient = new QueryClient();

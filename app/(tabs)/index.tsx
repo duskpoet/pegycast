@@ -20,6 +20,7 @@ import { PodcastCard } from "@/components/PodcastCard";
 import Colors from "@/constants/colors";
 import { Podcast, usePodcasts } from "@/context/PodcastContext";
 import { usePlayer } from "@/context/PlayerContext";
+import { clearDebugLog, shareDebugLog } from "@/utils/debugLog";
 
 export default function PodcastsScreen() {
   const colorScheme = useColorScheme();
@@ -51,24 +52,47 @@ export default function PodcastsScreen() {
     );
   };
 
+  const handleDebugLog = () => {
+    Alert.alert("Debug log", "Share the playback debug log, or clear it to start a fresh recording.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Clear", style: "destructive", onPress: clearDebugLog },
+      {
+        text: "Share",
+        onPress: () => {
+          shareDebugLog().catch((e) => Alert.alert("Couldn't share log", String(e)));
+        },
+      },
+    ]);
+  };
+
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
       <View style={[styles.header, { paddingTop: topPad + 12 }]}>
         <Text style={[styles.title, { color: theme.text, fontFamily: "Inter_700Bold" }]}>
           My Podcasts
         </Text>
-        <Pressable
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            setShowAddSheet(true);
-          }}
-          style={({ pressed }) => [
-            styles.addBtn,
-            { backgroundColor: Colors.primary, opacity: pressed ? 0.85 : 1 },
-          ]}
-        >
-          <Feather name="plus" size={22} color="#fff" />
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={handleDebugLog}
+            hitSlop={8}
+            accessibilityLabel="Debug log"
+            style={({ pressed }) => [styles.debugBtn, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <Feather name="file-text" size={20} color={theme.textSecondary} />
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setShowAddSheet(true);
+            }}
+            style={({ pressed }) => [
+              styles.addBtn,
+              { backgroundColor: Colors.primary, opacity: pressed ? 0.85 : 1 },
+            ]}
+          >
+            <Feather name="plus" size={22} color="#fff" />
+          </Pressable>
+        </View>
       </View>
 
       <FlatList
@@ -144,6 +168,17 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 32,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  debugBtn: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
   addBtn: {
     width: 44,
